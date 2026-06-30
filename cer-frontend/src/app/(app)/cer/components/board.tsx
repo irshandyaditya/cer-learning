@@ -519,7 +519,7 @@ export default function Board() {
           </button>
         )}
 
-        {role === "TEACHER" && mapId && (
+        {/* {role === "TEACHER" && mapId && (
           <button
             onClick={() => setShowSubmissions(true)}
             className="flex items-center gap-1.5 text-[12.5px] text-[#7A5CAD] hover:bg-[#9B7CC4]/10 px-2.5 py-1.5 rounded-lg transition-colors font-medium"
@@ -531,7 +531,7 @@ export default function Board() {
             </svg>
             Hasil Siswa
           </button>
-        )}
+        )} */}
 
         <div className="flex-1" />
 
