@@ -1,5 +1,6 @@
 import prisma from "../../config/prisma";
 import { uploadDocument, shuffleCardsPerColumn } from "./map.utils";
+import { httpError } from "../../utils/http-error";
 
 const mapInclude = {
   mapGroups: {
@@ -137,5 +138,169 @@ export const addGroupToMap = async (mapId: string, groupId: string) => {
 export const removeGroupFromMap = async (mapId: string, groupId: string) => {
   return prisma.mapGroup.delete({
     where: { mapId_groupId: { mapId, groupId } },
+  });
+};
+
+export const updateMap = async (
+  mapId: string,
+  data: any,
+  file?: Express.Multer.File
+) => {
+  const existing = await prisma.map.findUnique({ where: { id: mapId } });
+  if (!existing) {
+    throw httpError(404, "Map tidak ditemukan");
+  }
+
+  const { document, groupIds, groupId, timeoutAt, ...rest } = data;
+
+  const updateData: any = { ...rest };
+
+  if (timeoutAt) updateData.timeoutAt = timeoutAt;
+
+  if (file) {
+    const uploaded = await uploadDocument(file);
+    updateData.documentUrl = uploaded.url;
+  }
+
+  // Dukung penggantian group sekaligus (opsional, hanya jika dikirim)
+  const resolvedGroupIds: string[] = groupIds
+    ? Array.isArray(groupIds)
+      ? groupIds
+      : [groupIds]
+    : groupId
+    ? [groupId]
+    : [];
+
+  if (resolvedGroupIds.length > 0) {
+    await prisma.mapGroup.deleteMany({ where: { mapId } });
+    updateData.mapGroups = {
+      create: resolvedGroupIds.map((gId: string) => ({ groupId: gId })),
+    };
+  }
+
+  const map = await prisma.map.update({
+    where: { id: mapId },
+    data: updateData,
+    include: mapInclude,
+  });
+
+  return normaliseMap(map);
+};
+
+export const deleteMap = async (mapId: string) => {
+  const existing = await prisma.map.findUnique({ where: { id: mapId } });
+  if (!existing) {
+    throw httpError(404, "Map tidak ditemukan");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const submissions = await tx.submission.findMany({
+      where: { mapId },
+      select: { id: true },
+    });
+    const submissionIds = submissions.map((s) => s.id);
+
+    if (submissionIds.length > 0) {
+      await tx.answerConnection.deleteMany({
+        where: { submissionId: { in: submissionIds } },
+      });
+      await tx.submission.deleteMany({ where: { mapId } });
+    }
+
+    await tx.connection.deleteMany({ where: { mapId } });
+    await tx.card.deleteMany({ where: { mapId } });
+    await tx.mapGroup.deleteMany({ where: { mapId } });
+    await tx.map.delete({ where: { id: mapId } });
+  });
+
+  return { id: mapId };
+};
+
+/**
+ * Sinkronisasi penuh CER (cards + connections) milik sebuah map.
+ * - Card yang ada `id` valid di DB akan di-update.
+ * - Card tanpa `id` (baru dari frontend) akan dibuat.
+ * - Card lama yang tidak ada di payload akan dihapus, beserta seluruh
+ *   connection yang menempel padanya (cascade manual).
+ * - Seluruh connection lama diganti dengan connection baru hasil resolve
+ *   dari clientId -> id final di DB.
+ */
+export const syncMapCer = async (
+  mapId: string,
+  cards: { id?: string; clientId: string; text: string; column: string }[],
+  connections: { fromId: string; toId: string }[]
+) => {
+  const map = await prisma.map.findUnique({ where: { id: mapId } });
+  if (!map) throw httpError(404, "Map tidak ditemukan");
+
+  // Validasi rule CER: 1 card hanya boleh punya 1 koneksi keluar
+  const outgoing = new Map<string, number>();
+  for (const conn of connections) {
+    if (outgoing.has(conn.fromId)) {
+      throw httpError(400, "Card hanya boleh punya 1 koneksi keluar");
+    }
+    outgoing.set(conn.fromId, 1);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const existingCards = await tx.card.findMany({ where: { mapId } });
+    const existingIds = new Set(existingCards.map((c) => c.id));
+
+    const payloadIds = new Set(
+      cards.filter((c) => c.id).map((c) => c.id as string)
+    );
+
+    // Card lama yang sudah tidak ada di payload -> hapus (+ connection-nya)
+    const idsToDelete = [...existingIds].filter((id) => !payloadIds.has(id));
+    if (idsToDelete.length > 0) {
+      await tx.connection.deleteMany({
+        where: {
+          mapId,
+          OR: [{ fromId: { in: idsToDelete } }, { toId: { in: idsToDelete } }],
+        },
+      });
+      await tx.card.deleteMany({ where: { id: { in: idsToDelete } } });
+    }
+
+    // clientId -> id final di DB
+    const idMap = new Map<string, string>();
+
+    for (const c of cards) {
+      if (c.id && existingIds.has(c.id)) {
+        await tx.card.update({
+          where: { id: c.id },
+          data: { text: c.text, column: c.column as any },
+        });
+        idMap.set(c.clientId, c.id);
+      } else {
+        const created = await tx.card.create({
+          data: { text: c.text, column: c.column as any, mapId },
+        });
+        idMap.set(c.clientId, created.id);
+      }
+    }
+
+    // Replace seluruh connection map ini dengan hasil resolve dari payload
+    await tx.connection.deleteMany({ where: { mapId } });
+
+    const resolvedConnections = connections
+      .map((conn) => ({
+        fromId: idMap.get(conn.fromId) ?? conn.fromId,
+        toId: idMap.get(conn.toId) ?? conn.toId,
+      }))
+      .filter((c) => c.fromId && c.toId);
+
+    if (resolvedConnections.length > 0) {
+      await tx.connection.createMany({
+        data: resolvedConnections.map((c) => ({ ...c, mapId })),
+      });
+    }
+
+    const result = await tx.map.findUnique({
+      where: { id: mapId },
+      include: mapInclude,
+    });
+
+    return normaliseMap(result);
   });
 };

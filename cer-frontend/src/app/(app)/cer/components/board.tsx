@@ -9,13 +9,12 @@ import Toast from "./toast";
 import ConnectionsLayer from "./connection-layer";
 import { useAuth } from "@/store/auth-store";
 import {
-  createCards,
-  createConnections,
   submitAnswers,
   getMapDetail,
   getMySubmissionResult,
-  CardPayloadItem,
+  syncCer,
   ConnectionPayloadItem,
+  SyncCerCardItem,
 } from "@/lib/api";
 import StudentSubmissionsModal from "./student-submissions-modal";
 
@@ -23,6 +22,11 @@ import StudentSubmissionsModal from "./student-submissions-modal";
 
 function uid() {
   return "id_" + Math.random().toString(36).slice(2, 9);
+}
+
+// Card dengan id yang dibuat di frontend (belum tersimpan di DB) selalu diawali "id_"
+function isLocalId(id: string) {
+  return id.startsWith("id_");
 }
 
 const BASE_URL = "http://localhost:3020";
@@ -237,6 +241,10 @@ export default function Board() {
 
   const [loadingMap, setLoadingMap] = useState(true);
 
+  // TEACHER: mode preview (read-only) vs edit (bisa ubah CER)
+  const [mode, setMode] = useState<"edit" | "preview">("edit");
+  const [hasExistingCer, setHasExistingCer] = useState(false);
+
   // Per-column animation refs
   const claimRef = useRef<HTMLDivElement>(null);
   const evidenceRef = useRef<HTMLDivElement>(null);
@@ -289,7 +297,7 @@ export default function Board() {
   }, []);
 
   // Fetch map detail (cards, connections, documentUrl) + cek lock untuk student
-  useEffect(() => {
+  const loadMapData = useCallback(() => {
     if (!mapId || !token) return;
 
     setLoadingMap(true);
@@ -299,25 +307,30 @@ export default function Board() {
 
         if (map.documentUrl) setDocUrl(map.documentUrl);
 
-        // Selalu load kartu
-        if (map.cards && map.cards.length > 0) {
-          setCards(
-            map.cards.map((c: any) => ({
-              id: c.id,
-              text: c.text,
-              column: c.column.toLowerCase() as ColumnType,
-            }))
-          );
-        }
+        const loadedCards: CardType[] =
+          map.cards && map.cards.length > 0
+            ? map.cards.map((c: any) => ({
+                id: c.id,
+                text: c.text,
+                column: c.column.toLowerCase() as ColumnType,
+              }))
+            : [];
+        setCards(loadedCards);
 
-        if (role === "TEACHER" && map.connections && map.connections.length > 0) {
-          setConnections(
-            map.connections.map((conn: any) => ({
-              id: conn.id,
-              fromId: conn.fromId,
-              toId: conn.toId,
-            }))
-          );
+        const loadedConnections: ConnectionType[] =
+          role === "TEACHER" && map.connections && map.connections.length > 0
+            ? map.connections.map((conn: any) => ({
+                id: conn.id,
+                fromId: conn.fromId,
+                toId: conn.toId,
+              }))
+            : [];
+        if (role === "TEACHER") setConnections(loadedConnections);
+
+        if (role === "TEACHER") {
+          const existing = loadedCards.length > 0;
+          setHasExistingCer(existing);
+          setMode(existing ? "preview" : "edit");
         }
 
         // Kalau student sudah pernah submit → fetch hasil dari backend (dengan correctAnswers dari guru)
@@ -350,6 +363,8 @@ export default function Board() {
       .catch(() => {})
       .finally(() => setLoadingMap(false));
   }, [mapId, token, role]);
+
+  useEffect(() => { loadMapData(); }, [loadMapData]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -422,47 +437,61 @@ export default function Board() {
     showToast("Kartu dihapus.");
   }, [showToast]);
 
+  const handleEditCardText = useCallback((cardId: string, newText: string) => {
+    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, text: newText } : c)));
+    showToast("Teks kartu diperbarui.");
+  }, [showToast]);
+
   const handleAddCard = useCallback((text: string) => {
     if (!addModalCol) return;
     setCards((prev) => [...prev, { id: uid(), column: addModalCol, text }]);
     setAddModalCol(null);
   }, [addModalCol]);
 
-  // TEACHER SUBMIT
-  const handleTeacherSubmit = useCallback(async () => {
+  // TEACHER: masuk ke mode edit
+  const handleEnterEdit = useCallback(() => {
+    setMode("edit");
+  }, []);
+
+  // TEACHER: batalkan edit, kembalikan state ke data terakhir tersimpan di server
+  const handleCancelEdit = useCallback(() => {
+    setConnectingFrom(null);
+    loadMapData();
+    setMode("preview");
+  }, [loadMapData]);
+
+  // TEACHER SAVE — sinkronisasi penuh cards & connections (create/update/delete sekaligus)
+  const handleSaveCer = useCallback(async () => {
     if (!token || !mapId) return;
     if (cards.length === 0) { showToast("Tambahkan minimal satu kartu terlebih dahulu."); return; }
     if (connections.length === 0) { showToast("Buat minimal satu koneksi terlebih dahulu."); return; }
 
     setSubmitting(true);
     try {
-      const cardPayload: CardPayloadItem[] = cards.map((c) => ({
+      const cardPayload: SyncCerCardItem[] = cards.map((c) => ({
+        id: isLocalId(c.id) ? undefined : c.id,
+        clientId: c.id,
         text: c.text,
         column: c.column.toUpperCase() as "CLAIM" | "EVIDENCE" | "REASONING",
       }));
-      const cardRes = await createCards(token, mapId, cardPayload);
-      const savedCards = cardRes.data;
 
-      const localToServer = new Map<string, string>();
-      cards.forEach((localCard) => {
-        const serverCard = savedCards.find(
-          (s) => s.text === localCard.text && s.column.toLowerCase() === localCard.column
-        );
-        if (serverCard) localToServer.set(localCard.id, serverCard.id);
-      });
+      const connPayload: ConnectionPayloadItem[] = connections.map((c) => ({
+        fromId: c.fromId,
+        toId: c.toId,
+      }));
 
-      const connPayload: ConnectionPayloadItem[] = connections
-        .map((c) => ({ fromId: localToServer.get(c.fromId) ?? "", toId: localToServer.get(c.toId) ?? "" }))
-        .filter((c) => c.fromId && c.toId);
+      await syncCer(token, mapId, { cards: cardPayload, connections: connPayload });
 
-      await createConnections(token, mapId, connPayload);
+      setHasExistingCer(true);
+      setMode("preview");
       setTeacherSubmitted(true);
+      loadMapData();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Gagal menyimpan CER.");
     } finally {
       setSubmitting(false);
     }
-  }, [token, mapId, cards, connections, showToast]);
+  }, [token, mapId, cards, connections, showToast, loadMapData]);
 
   // STUDENT SUBMIT
   const handleStudentSubmit = useCallback(async () => {
@@ -499,6 +528,10 @@ export default function Board() {
     setStudentResult(null);
     setReviewMode(true);
   }, [studentResult, correctPairs, connections]);
+
+  const isTeacherPreview = role === "TEACHER" && mode === "preview";
+  const isTeacherEdit = role === "TEACHER" && mode === "edit";
+  const isLocked = reviewMode || isTeacherPreview;
 
   return (
     <>
@@ -541,14 +574,43 @@ export default function Board() {
           </span>
         )}
 
-        {role === "TEACHER" && !reviewMode && (
-          <button
-            onClick={handleTeacherSubmit}
-            disabled={submitting}
-            className="flex items-center gap-1.5 h-[32px] px-4 rounded-lg bg-[#4A9E8E] text-white text-[12.5px] font-medium hover:bg-[#3d8a7c] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-          >
-            {submitting ? "Menyimpan..." : (<><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Submit CER</>)}
-          </button>
+        {role === "TEACHER" && isTeacherPreview && (
+          <>
+            <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-gray-100 text-gray-500 border border-gray-200">
+              Mode Preview — Hanya lihat
+            </span>
+            <button
+              onClick={handleEnterEdit}
+              className="flex items-center gap-1.5 h-[32px] px-4 rounded-lg bg-[#1C1C2E] text-white text-[12.5px] font-medium hover:bg-[#2d2d44] transition-colors"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              </svg>
+              Edit CER
+            </button>
+          </>
+        )}
+
+        {role === "TEACHER" && isTeacherEdit && (
+          <>
+            {hasExistingCer && (
+              <button
+                onClick={handleCancelEdit}
+                disabled={submitting}
+                className="h-[32px] px-4 rounded-lg border border-gray-200 text-[12.5px] font-medium text-gray-600 hover:bg-gray-100 disabled:opacity-60 transition-colors"
+              >
+                Batal
+              </button>
+            )}
+            <button
+              onClick={handleSaveCer}
+              disabled={submitting}
+              className="flex items-center gap-1.5 h-[32px] px-4 rounded-lg bg-[#4A9E8E] text-white text-[12.5px] font-medium hover:bg-[#3d8a7c] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            >
+              {submitting ? "Menyimpan..." : (<><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg> {hasExistingCer ? "Simpan Perubahan" : "Submit CER"}</>)}
+            </button>
+          </>
         )}
 
         {role === "STUDENT" && !reviewMode && (
@@ -589,10 +651,12 @@ export default function Board() {
                 connectingFrom={connectingFrom}
                 onCardClick={handleCardClick}
                 onStartConnect={handleStartConnect}
-                onRemoveConnection={reviewMode ? () => {} : handleRemoveConnection}
-                onDeleteCard={reviewMode ? () => {} : handleDeleteCard}
-                onAddCard={reviewMode ? () => {} : () => setAddModalCol(colDef.id)}
+                onRemoveConnection={isLocked ? () => {} : handleRemoveConnection}
+                onDeleteCard={isLocked ? () => {} : handleDeleteCard}
+                onEditText={isLocked ? undefined : handleEditCardText}
+                onAddCard={isLocked ? () => {} : () => setAddModalCol(colDef.id)}
                 reviewMode={reviewMode}
+                locked={isTeacherPreview}
                 correctConnIds={correctConnIds}
                 isTeacher={role === "TEACHER"}
               />
@@ -603,8 +667,9 @@ export default function Board() {
 
       <ConnectionsLayer
         connections={connections}
-        onRemove={reviewMode ? () => {} : handleRemoveConnection}
+        onRemove={isLocked ? () => {} : handleRemoveConnection}
         reviewMode={reviewMode}
+        locked={isTeacherPreview}
         correctConnIds={correctConnIds}
       />
 

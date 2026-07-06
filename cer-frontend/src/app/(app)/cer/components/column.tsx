@@ -39,8 +39,11 @@ type Props = {
   onStartConnect: (cardId: string, col: ColumnType) => void;
   onRemoveConnection: (connId: string) => void;
   onDeleteCard: (cardId: string) => void;
+  onEditText?: (cardId: string, newText: string) => void;
   onAddCard: () => void;
   reviewMode?: boolean;
+  /** Read-only mode (mis. mode preview TEACHER) — sembunyikan semua aksi edit. */
+  locked?: boolean;
   correctConnIds?: Set<string>;
   isTeacher?: boolean;
 };
@@ -54,8 +57,10 @@ function Column({
   onStartConnect,
   onRemoveConnection,
   onDeleteCard,
+  onEditText,
   onAddCard,
   reviewMode = false,
+  locked = false,
   correctConnIds = new Set(),
   isTeacher = false,
 }: Props) {
@@ -81,7 +86,7 @@ function Column({
       <div className="flex flex-col gap-2.5 px-3">
         {cards.map((card) => {
           let cardState: "normal" | "source" | "valid-target" | "invalid-target" = "normal";
-          if (connectingFrom && !reviewMode) {
+          if (connectingFrom && !reviewMode && !locked) {
             if (connectingFrom.cardId === card.id) {
               cardState = "source";
             } else {
@@ -116,7 +121,9 @@ function Column({
               onStartConnect={onStartConnect}
               onRemoveConnection={onRemoveConnection}
               onDeleteCard={onDeleteCard}
+              onEditText={onEditText}
               reviewMode={reviewMode}
+              locked={locked}
               correctConnIds={correctConnIds}
               isStudent={isStudent}
             />
@@ -124,8 +131,8 @@ function Column({
         })}
       </div>
 
-      {/* Add button — only for TEACHER, hidden in review mode */}
-      {!reviewMode && isTeacher && (
+      {/* Add button — only for TEACHER in edit mode, hidden in review/locked mode */}
+      {!reviewMode && !locked && isTeacher && (
         <button
           onClick={onAddCard}
           className={`mx-3 mt-3 py-2.5 rounded-xl border-2 border-dashed text-sm font-semibold transition-colors ${styles.addBtn}`}

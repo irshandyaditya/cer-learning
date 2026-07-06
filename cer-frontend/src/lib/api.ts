@@ -88,11 +88,18 @@ export type CreateMapPayload = {
   title: string;
   description?: string;
   document?: File | null;
-  timeoutAt: string;
+  /** Opsional — field ini disembunyikan dari UI, backend akan beri default otomatis */
+  timeoutAt?: string;
   /** Single group (legacy) */
   groupId?: string;
   /** Multiple groups (new) */
   groupIds?: string[];
+};
+
+export type UpdateMapPayload = {
+  title?: string;
+  description?: string;
+  document?: File | null;
 };
 
 export type SubmissionEntry = {
@@ -186,7 +193,10 @@ export async function createMap(
 
   formData.append("title", payload.title);
 
-  formData.append("timeoutAt", payload.timeoutAt);
+  // Tenggat waktu disembunyikan dari UI — hanya dikirim jika memang ada.
+  if (payload.timeoutAt) {
+    formData.append("timeoutAt", payload.timeoutAt);
+  }
 
   // Support single groupId or multiple groupIds
   if (payload.groupIds && payload.groupIds.length > 0) {
@@ -216,6 +226,52 @@ export async function createMap(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.message ?? "Gagal membuat map baru.");
+  }
+
+  return res.json();
+}
+
+export async function updateMap(
+  token: string,
+  mapId: string,
+  payload: UpdateMapPayload
+): Promise<{ status: string; message: string; data: MapItem }> {
+  const formData = new FormData();
+
+  if (payload.title !== undefined) formData.append("title", payload.title);
+  if (payload.description !== undefined) formData.append("description", payload.description);
+  if (payload.document) formData.append("document", payload.document);
+
+  const res = await fetch(`${BASE_URL}/maps/${mapId}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: formData,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.message ?? "Gagal memperbarui map.");
+  }
+
+  return res.json();
+}
+
+export async function deleteMap(
+  token: string,
+  mapId: string
+): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${BASE_URL}/maps/${mapId}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.message ?? "Gagal menghapus map.");
   }
 
   return res.json();
@@ -282,6 +338,44 @@ export async function createConnections(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.message ?? "Gagal menyimpan connections.");
+  }
+
+  return res.json();
+}
+
+// ── CER Sync (edit mode) ──────────────────────────────────────────────
+
+export type SyncCerCardItem = {
+  /** id di DB jika card sudah ada, kosongkan untuk card baru */
+  id?: string;
+  /** id sementara dari frontend, dipakai untuk resolve koneksi ke card baru */
+  clientId: string;
+  text: string;
+  column: "CLAIM" | "EVIDENCE" | "REASONING";
+};
+
+export type SyncCerPayload = {
+  cards: SyncCerCardItem[];
+  connections: ConnectionPayloadItem[];
+};
+
+export async function syncCer(
+  token: string,
+  mapId: string,
+  payload: SyncCerPayload
+): Promise<{ status: string; message: string; data: MapDetail }> {
+  const res = await fetch(`${BASE_URL}/maps/${mapId}/cer`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.message ?? "Gagal menyimpan perubahan CER.");
   }
 
   return res.json();

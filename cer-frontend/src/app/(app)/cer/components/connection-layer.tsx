@@ -14,10 +14,12 @@ type Props = {
   connections: ConnectionType[];
   onRemove: (connId: string) => void;
   reviewMode?: boolean;
+  /** Read-only mode (mis. mode preview TEACHER) — sembunyikan tombol hapus koneksi. */
+  locked?: boolean;
   correctConnIds?: Set<string>;
 };
 
-export default function ConnectionsLayer({ connections, onRemove, reviewMode = false, correctConnIds = new Set() }: Props) {
+export default function ConnectionsLayer({ connections, onRemove, reviewMode = false, locked = false, correctConnIds = new Set() }: Props) {
   const [paths, setPaths] = useState<PathData[]>([]);
 
   const computePaths = useCallback(() => {
@@ -85,6 +87,7 @@ export default function ConnectionsLayer({ connections, onRemove, reviewMode = f
         const arrowId = reviewMode
           ? (isCorrect ? "cer-arrow-correct" : "cer-arrow-wrong")
           : "cer-arrow";
+        const removable = !reviewMode && !locked;
 
         return (
           <g key={p.id} style={{ pointerEvents: "all" }}>
@@ -94,8 +97,8 @@ export default function ConnectionsLayer({ connections, onRemove, reviewMode = f
               fill="none"
               stroke="transparent"
               strokeWidth={16}
-              style={{ cursor: reviewMode ? "default" : "pointer" }}
-              onClick={() => !reviewMode && onRemove(p.id)}
+              style={{ cursor: removable ? "pointer" : "default" }}
+              onClick={() => removable && onRemove(p.id)}
             />
             {/* Visible line */}
             <path
@@ -107,8 +110,8 @@ export default function ConnectionsLayer({ connections, onRemove, reviewMode = f
               markerEnd={`url(#${arrowId})`}
               style={{ pointerEvents: "none" }}
             />
-            {/* Delete circle — hidden in review mode */}
-            {!reviewMode && (
+            {/* Delete circle — hidden in review/locked mode */}
+            {removable && (
               <>
                 <circle
                   cx={p.midX}

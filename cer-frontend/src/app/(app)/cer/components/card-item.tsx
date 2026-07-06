@@ -26,7 +26,10 @@ type Props = {
   onStartConnect: (cardId: string, col: ColumnType) => void;
   onRemoveConnection: (connId: string) => void;
   onDeleteCard: (cardId: string) => void;
+  onEditText?: (cardId: string, newText: string) => void;
   reviewMode?: boolean;
+  /** Read-only mode (mis. mode preview TEACHER) — sembunyikan semua aksi tanpa tampilan grading. */
+  locked?: boolean;
   correctConnIds?: Set<string>;
   isStudent?: boolean;
 };
@@ -43,11 +46,15 @@ function CardItem({
   onStartConnect,
   onRemoveConnection,
   onDeleteCard,
+  onEditText,
   reviewMode = false,
+  locked = false,
   correctConnIds = new Set(),
   isStudent = false,
 }: Props) {
   const [hovered, setHovered] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editText, setEditText] = useState(card.text);
 
   const headerColor = HEADER_COLOR[card.column];
 
@@ -57,6 +64,8 @@ function CardItem({
     ? (hasCorrect ? "#22c55e" : "#ef4444")
     : undefined;
 
+  const noActions = reviewMode || locked;
+
   const stateStyles: Record<CardState, string> = {
     normal: "border-transparent",
     source: "border-[#5BA8D4] ring-2 ring-[#5BA8D4]/25",
@@ -65,14 +74,37 @@ function CardItem({
   };
 
   const handleClick = () => {
+    if (editing) return;
     if (cardState === "valid-target") {
       onCardClick(card.id, card.column);
     }
   };
 
-  const showActionBar = !reviewMode && hovered && cardState === "normal";
+  const showActionBar = !noActions && !editing && hovered && cardState === "normal";
   const hasConnectAction = !!colDef.canConnectTo;
   const hasDeleteAction = !isStudent;
+  const hasEditAction = !isStudent && !!onEditText;
+
+  function startEdit(e: React.MouseEvent) {
+    e.stopPropagation();
+    setEditText(card.text);
+    setEditing(true);
+  }
+
+  function cancelEdit(e: React.MouseEvent) {
+    e.stopPropagation();
+    setEditing(false);
+    setEditText(card.text);
+  }
+
+  function saveEdit(e: React.MouseEvent) {
+    e.stopPropagation();
+    const trimmed = editText.trim();
+    if (trimmed && onEditText) {
+      onEditText(card.id, trimmed);
+    }
+    setEditing(false);
+  }
 
   return (
     <div
@@ -96,13 +128,44 @@ function CardItem({
         className="px-3.5 pt-3.5 overflow-y-auto flex-1"
         style={{ height: CARD_HEIGHT }}
       >
-        <p className="text-[12px] leading-relaxed text-gray-800 break-words">
-          {card.text}
-        </p>
+        {editing ? (
+          <textarea
+            autoFocus
+            value={editText}
+            onChange={(e) => setEditText(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full h-full text-[12px] leading-relaxed text-gray-800 outline-none resize-none border border-gray-200 rounded-md px-1.5 py-1 focus:border-[#5BA8D4]"
+          />
+        ) : (
+          <p className="text-[12px] leading-relaxed text-gray-800 break-words">
+            {card.text}
+          </p>
+        )}
       </div>
 
-      {/* Action bar — hidden in review mode, always takes space to keep height consistent */}
-      {!reviewMode && (hasConnectAction || hasDeleteAction) && (
+      {/* Action bar saat mengedit teks */}
+      {editing && (
+        <div className="flex items-center gap-2 px-3.5 pb-2.5 pt-2 border-t border-gray-100">
+          <button
+            onClick={cancelEdit}
+            className="text-[11px] font-medium text-gray-400 hover:text-gray-600 px-2 py-1 rounded-md transition-colors"
+          >
+            Batal
+          </button>
+          <div className="flex-1" />
+          <button
+            onClick={saveEdit}
+            disabled={!editText.trim()}
+            className="text-[11px] font-semibold px-3 py-1 rounded-full text-white transition-opacity hover:opacity-85 disabled:opacity-40"
+            style={{ background: headerColor }}
+          >
+            Simpan
+          </button>
+        </div>
+      )}
+
+      {/* Action bar — hidden in review/locked mode, always takes space to keep height consistent */}
+      {!editing && !noActions && (hasConnectAction || hasDeleteAction || hasEditAction) && (
         <div
           className={`flex items-center gap-2 px-3.5 pb-2.5 pt-2 border-t border-gray-100 transition-opacity duration-150
             ${showActionBar ? "opacity-100" : "opacity-0 pointer-events-none"}
@@ -124,6 +187,17 @@ function CardItem({
             </button>
           )}
 
+          {/* Edit teks — hanya non-student */}
+          {hasEditAction && (
+            <button
+              onClick={startEdit}
+              className="text-gray-400 hover:text-[#5BA8D4] hover:bg-[#5BA8D4]/10 rounded-md px-1.5 py-0.5 text-xs transition-colors"
+              title="Edit teks kartu"
+            >
+              ✎
+            </button>
+          )}
+
           <div className="flex-1" />
 
           {/* Hubungkan — kanan */}
@@ -142,8 +216,8 @@ function CardItem({
         </div>
       )}
 
-      {/* Spacer bawah kalau tidak ada action bar (review mode / reasoning col) */}
-      {(reviewMode || (!hasConnectAction && !hasDeleteAction)) && (
+      {/* Spacer bawah kalau tidak ada action bar (review/locked mode / reasoning col) */}
+      {!editing && (noActions || (!hasConnectAction && !hasDeleteAction && !hasEditAction)) && (
         <div className="pb-2" />
       )}
     </div>

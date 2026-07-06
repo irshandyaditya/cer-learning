@@ -1,7 +1,7 @@
 import { Response } from "express";
 import * as R from "../../utils/response";
 import * as MapService from "./map.service";
-import { createMapSchema } from "./map.dto";
+import { createMapSchema, updateMapSchema, syncCerSchema } from "./map.dto";
 import { AuthRequest } from "../../middleware/auth";
 
 export const getMap = async (req: AuthRequest, res: Response) => {
@@ -120,4 +120,72 @@ export const removeGroupFromMap = async (req: AuthRequest, res: Response) => {
     if (err.code === "P2025") return R.notFound(res, "Group tidak ditemukan di map ini");
     throw err;
   }
+};
+
+export const updateMap = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return R.unauthorized(res, "User not logged in");
+
+  // groupIds may come as JSON string from multipart form
+  if (req.body.groupIds && typeof req.body.groupIds === "string") {
+    try {
+      req.body.groupIds = JSON.parse(req.body.groupIds);
+    } catch {
+      // leave as-is; Joi will validate
+    }
+  }
+
+  const { error, value } = updateMapSchema.validate(req.body);
+
+  if (error) {
+    return R.badRequest(res, error.details?.[0]?.message);
+  }
+
+  if (req.file) {
+    const allowedMimeTypes = [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-powerpoint",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ];
+
+    if (!allowedMimeTypes.includes(req.file.mimetype)) {
+      return R.badRequest(
+        res,
+        "Only PDF, DOC, DOCX, PPT, and PPTX files are allowed"
+      );
+    }
+  }
+
+  const { mapId } = req.params;
+
+  const data = await MapService.updateMap(String(mapId), value, req.file);
+
+  return R.ok(res, "Map updated", data);
+};
+
+export const deleteMap = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return R.unauthorized(res, "User not logged in");
+
+  const { mapId } = req.params;
+
+  await MapService.deleteMap(String(mapId));
+
+  return R.ok(res, "Map deleted", null);
+};
+
+export const syncCer = async (req: AuthRequest, res: Response) => {
+  if (!req.user) return R.unauthorized(res, "User not logged in");
+
+  const { error, value } = syncCerSchema.validate(req.body);
+
+  if (error) {
+    return R.badRequest(res, error.details?.[0]?.message);
+  }
+
+  const { mapId } = req.params;
+
+  const data = await MapService.syncMapCer(String(mapId), value.cards, value.connections);
+
+  return R.ok(res, "CER updated", data);
 };

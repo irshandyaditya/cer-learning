@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { getMaps, createMap, MapItem, CreateMapPayload, GroupItem, getGroups } from "@/lib/api";
+import { getMaps, createMap, updateMap, deleteMap, MapItem, CreateMapPayload, UpdateMapPayload, GroupItem, getGroups } from "@/lib/api";
 import { useAuth } from "@/store/auth-store";
 
 function formatDate(iso: string) {
@@ -21,6 +21,10 @@ export default function MapsClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [editingMap, setEditingMap] = useState<MapItem | null>(null);
+  const [deletingMap, setDeletingMap] = useState<MapItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [groups, setGroups] = useState<GroupItem[]>([]);
 
@@ -138,6 +142,8 @@ export default function MapsClient() {
                 groupName={groupName}
                 onOpenCer={() => router.push(`/cer?mapId=${map.id}`)}
                 onOpenGrades={() => router.push(`/grades/${map.id}`)}
+                onEdit={() => setEditingMap(map)}
+                onDelete={() => { setDeleteError(null); setDeletingMap(map); }}
               />
             );
           })}
@@ -157,22 +163,59 @@ export default function MapsClient() {
         />
       )}
 
+      {editingMap && (
+        <EditMapModal
+          map={editingMap}
+          token={token!}
+          onClose={() => setEditingMap(null)}
+          onUpdated={() => {
+            setEditingMap(null);
+            fetchMaps();
+          }}
+        />
+      )}
+
+      {deletingMap && (
+        <DeleteMapConfirmModal
+          map={deletingMap}
+          loading={deleting}
+          error={deleteError}
+          onCancel={() => { if (!deleting) { setDeletingMap(null); setDeleteError(null); } }}
+          onConfirm={async () => {
+            if (!token) return;
+            setDeleting(true);
+            setDeleteError(null);
+            try {
+              await deleteMap(token, deletingMap.id);
+              setDeletingMap(null);
+              fetchMaps();
+            } catch (err: unknown) {
+              setDeleteError(err instanceof Error ? err.message : "Gagal menghapus map.");
+            } finally {
+              setDeleting(false);
+            }
+          }}
+        />
+      )}
+
     </div>
   );
 }
 
 function MapCard({
-  map, isTeacher, groupName, onOpenCer, onOpenGrades,
+  map, isTeacher, groupName, onOpenCer, onOpenGrades, onEdit, onDelete,
 }: {
   map: MapItem;
   isTeacher: boolean;
   groupName: string;
   onOpenCer: () => void;
   onOpenGrades: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
   return (
     <div className="w-full bg-white rounded-xl border border-gray-200 shadow-sm hover:border-gray-300 hover:-translate-y-px hover:shadow-md transition-all duration-150 px-5 py-4 flex items-start gap-4">
-      {/* \u2014 Info kiri \u2014 */}
+      {/* Info kiri */}
       <div className="flex-1 min-w-0">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#4A9E8E] bg-[#4A9E8E]/10 px-2.5 py-0.5 rounded-full mb-2">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -194,12 +237,36 @@ function MapCard({
 
         </div>
 
-      {/* \u2014 Aksi kanan \u2014 */}
+      {/* Aksi kanan */}
       <div className="flex flex-col items-end justify-between gap-3 self-stretch flex-shrink-0">
         <span className="text-[11px] text-gray-400 whitespace-nowrap">{formatDate(map.createdAt)}</span>
 
         {isTeacher ? (
           <div className="flex items-center gap-2">
+            {/* Tombol Edit */}
+            <button
+              onClick={onEdit}
+              title="Edit map"
+              className="w-[30px] h-[30px] flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:border-[#4A9E8E] hover:text-[#4A9E8E] hover:bg-[#4A9E8E]/5 transition-colors"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              </svg>
+            </button>
+
+            {/* Tombol Hapus */}
+            <button
+              onClick={onDelete}
+              title="Hapus map"
+              className="w-[30px] h-[30px] flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:border-red-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="3 6 5 6 21 6"/>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+              </svg>
+            </button>
+
             {/* Tombol Nilai */}
             <button
               onClick={onOpenGrades}
@@ -240,11 +307,11 @@ function MapCard({
   );
 }
 
+
 type AddMapForm = {
   title: string;
   description: string;
   document: File | null;
-  timeoutAt: string;
   groupIds: string[];
 };
 
@@ -257,19 +324,18 @@ function AddMapModal({
     title: "",
     description: "",
     document: null,
-    timeoutAt: "",
     groupIds: defaultGroupId ? [defaultGroupId] : [],
   });
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState<string | null>(null);
 
-  function update(field: keyof Pick<AddMapForm, "title" | "description" | "timeoutAt">, value: string) {
+  function update(field: keyof Pick<AddMapForm, "title" | "description">, value: string) {
     setForm((f) => ({ ...f, [field]: value }));
   }
 
   async function handleSubmit() {
-    if (!form.title.trim() || !form.timeoutAt || form.groupIds.length === 0) {
-      setError("Judul, tenggat waktu, dan minimal satu group wajib diisi.");
+    if (!form.title.trim() || form.groupIds.length === 0) {
+      setError("Judul dan minimal satu group wajib diisi.");
       return;
     }
 
@@ -281,7 +347,6 @@ function AddMapModal({
         title: form.title.trim(),
         description: form.description.trim() || undefined,
         document: form.document,
-        timeoutAt: new Date(form.timeoutAt).toISOString(),
         groupIds: form.groupIds,
       };
 
@@ -346,7 +411,7 @@ function AddMapModal({
               </p>
             )}
           </div>
-          
+
           <div>
             <label className="block text-[11px] font-medium uppercase tracking-wide text-gray-500 mb-1.5">
               Group * <span className="text-gray-400 font-normal normal-case">(bisa pilih lebih dari satu)</span>
@@ -387,7 +452,6 @@ function AddMapModal({
               </p>
             )}
           </div>
-          <ModalField label="Tenggat Waktu *" value={form.timeoutAt} onChange={(v) => update("timeoutAt", v)} type="datetime-local" />
         </div>
 
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-100 bg-gray-50">
@@ -400,6 +464,171 @@ function AddMapModal({
             className="h-[36px] px-5 rounded-lg bg-[#1C1C2E] text-white text-[13px] font-medium hover:bg-[#2d2d44] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
             {loading ? "Menyimpan..." : "Simpan Map"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type EditMapForm = {
+  title: string;
+  description: string;
+  document: File | null;
+};
+
+function EditMapModal({
+  map, token, onClose, onUpdated,
+}: {
+  map: MapItem; token: string; onClose: () => void; onUpdated: () => void;
+}) {
+  const [form, setForm] = useState<EditMapForm>({
+    title: map.title,
+    description: map.description ?? "",
+    document: null,
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function update(field: keyof Pick<EditMapForm, "title" | "description">, value: string) {
+    setForm((f) => ({ ...f, [field]: value }));
+  }
+
+  async function handleSubmit() {
+    if (!form.title.trim()) {
+      setError("Judul wajib diisi.");
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const payload: UpdateMapPayload = {
+        title: form.title.trim(),
+        description: form.description.trim(),
+        document: form.document,
+      };
+
+      await updateMap(token, map.id, payload);
+
+      onUpdated();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Gagal memperbarui map.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[480px] overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <h2 className="text-[15px] font-semibold text-gray-900">Edit Map</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+
+        <div className="px-6 py-5 flex flex-col gap-4">
+          {error && (
+            <div className="flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-100 text-red-600 text-[13px]">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+              </svg>
+              {error}
+            </div>
+          )}
+          <ModalField label="Judul *" value={form.title} onChange={(v) => update("title", v)} placeholder="Contoh: Relational Database" />
+          <ModalField label="Deskripsi" value={form.description} onChange={(v) => update("description", v)} placeholder="Deskripsi singkat materi..." textarea />
+          <div>
+            <label className="block text-[11px] font-medium uppercase tracking-wide text-gray-500 mb-1.5">
+              Dokumen <span className="text-gray-400 font-normal normal-case">(opsional, kosongkan jika tidak diganti)</span>
+            </label>
+
+            <input
+              type="file"
+              accept=".pdf,.doc,.docx,.ppt,.pptx"
+              onChange={(e) => {
+                const file = e.target.files?.[0] ?? null;
+
+                setForm((f) => ({
+                  ...f,
+                  document: file,
+                }));
+              }}
+              className="w-full h-[40px] py-1 px-3 text-[13px] border border-gray-200 rounded-lg text-gray-700 file:mr-3 file:border-0 file:bg-[#1C1C2E] file:text-white file:px-3 file:h-[28px] file:rounded-md file:text-[12px]"
+            />
+
+            {form.document && (
+              <p className="mt-2 text-[12px] text-gray-500">
+                {form.document.name}
+              </p>
+            )}
+
+            {!form.document && map.documentUrl && (
+              <p className="mt-2 text-[12px] text-gray-400">
+                Dokumen saat ini sudah terpasang.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-100 bg-gray-50">
+          <button onClick={onClose} className="h-[36px] px-4 rounded-lg border border-gray-200 text-[13px] text-gray-600 hover:bg-gray-100 transition-colors">
+            Batal
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            className="h-[36px] px-5 rounded-lg bg-[#1C1C2E] text-white text-[13px] font-medium hover:bg-[#2d2d44] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+          >
+            {loading ? "Menyimpan..." : "Simpan Perubahan"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DeleteMapConfirmModal({
+  map, loading, error, onCancel, onConfirm,
+}: {
+  map: MapItem; loading: boolean; error: string | null; onCancel: () => void; onConfirm: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+      onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}
+    >
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[400px] overflow-hidden">
+        <div className="px-6 py-5">
+          <p className="text-[15px] font-semibold text-gray-900 mb-1">Hapus Map &quot;{map.title}&quot;?</p>
+          <p className="text-[13px] text-gray-500 leading-relaxed">
+            Semua kartu, koneksi, dan riwayat submisi siswa pada map ini akan ikut terhapus secara permanen. Tindakan ini tidak dapat dibatalkan.
+          </p>
+
+          {error && (
+            <div className="flex items-center gap-2 p-3 mt-3 rounded-lg bg-red-50 border border-red-100 text-red-600 text-[13px]">
+              {error}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-100 bg-gray-50">
+          <button onClick={onCancel} disabled={loading} className="h-[36px] px-4 rounded-lg border border-gray-200 text-[13px] text-gray-600 hover:bg-gray-100 transition-colors disabled:opacity-60">
+            Batal
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={loading}
+            className="h-[36px] px-5 rounded-lg bg-red-500 text-white text-[13px] font-medium hover:bg-red-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+          >
+            {loading ? "Menghapus..." : "Ya, Hapus"}
           </button>
         </div>
       </div>
