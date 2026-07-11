@@ -15,6 +15,7 @@ import {
   syncCer,
   ConnectionPayloadItem,
   SyncCerCardItem,
+  ScoreBreakdown,
 } from "@/lib/api";
 import StudentSubmissionsModal from "./student-submissions-modal";
 
@@ -109,7 +110,46 @@ function TeacherSubmitModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-function StudentResultModal({ score, correct, total, onClose }: { score: number; correct: number; total: number; onClose: () => void }) {
+function StageBreakdownRow({
+  label,
+  color,
+  stage,
+}: {
+  label: string;
+  color: string;
+  stage: { correct: number; total: number; percentage: number };
+}) {
+  return (
+    <div className="flex items-center justify-between w-full px-4 py-2.5 bg-gray-50 rounded-xl">
+      <div className="flex items-center gap-2">
+        <span className="w-2 h-2 rounded-full" style={{ background: color }} />
+        <span className="text-[12.5px] font-medium text-gray-700">{label}</span>
+      </div>
+      <div className="flex items-center gap-2.5">
+        <span className="text-[12px] text-gray-500">
+          {stage.correct}/{stage.total} benar
+        </span>
+        <span className="text-[12.5px] font-bold" style={{ color }}>
+          {stage.percentage}%
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function StudentResultModal({
+  score,
+  correct,
+  total,
+  breakdown,
+  onClose,
+}: {
+  score: number;
+  correct: number;
+  total: number;
+  breakdown?: ScoreBreakdown;
+  onClose: () => void;
+}) {
   const wrong = total - correct;
   const pct = Math.round(score);
   const isGood = pct >= 70;
@@ -135,6 +175,17 @@ function StudentResultModal({ score, correct, total, onClose }: { score: number;
               <span className="text-[11px] text-gray-500 font-medium">Total</span>
             </div>
           </div>
+
+          {breakdown && (
+            <div className="flex flex-col gap-2 w-full">
+              <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide self-start">
+                Rincian per Triplet
+              </p>
+              <StageBreakdownRow label="Claim → Evidence" color="#5BA8D4" stage={breakdown.claimEvidence} />
+              <StageBreakdownRow label="Evidence → Reasoning" color="#9B7CC4" stage={breakdown.evidenceReasoning} />
+            </div>
+          )}
+
           <p className="text-[12px] text-gray-400 text-center">
             Tutup untuk melihat koneksi mana yang benar (hijau) dan salah (merah).
           </p>
@@ -233,7 +284,11 @@ export default function Board() {
 
   const [submitting, setSubmitting] = useState(false);
   const [teacherSubmitted, setTeacherSubmitted] = useState(false);
-  const [studentResult, setStudentResult] = useState<{ score: number; correct: number; total: number } | null>(null);
+
+  // Data hasil pengerjaan student (disimpan supaya bisa dibuka lagi lewat tombol "Lihat Nilai",
+  // baik langsung setelah submit maupun setelah keluar-masuk map yang sudah pernah dikerjakan).
+  const [resultData, setResultData] = useState<{ score: number; correct: number; total: number; breakdown?: ScoreBreakdown } | null>(null);
+  const [showResultModal, setShowResultModal] = useState(false);
 
   const [reviewMode, setReviewMode] = useState(false);
   const [correctConnIds, setCorrectConnIds] = useState<Set<string>>(new Set());
@@ -354,6 +409,13 @@ export default function Board() {
 
             setConnections(studentConns);
             setCorrectConnIds(correctSet);
+            setCorrectPairs(result.correctAnswers);
+            setResultData({
+              score: result.score,
+              correct: result.correctAnswers.length,
+              total: studentConns.length,
+              breakdown: result.breakdown,
+            });
             setReviewMode(true);
           } catch {
             // Jika gagal fetch hasil, biarkan student mengerjakan ulang (tidak seharusnya terjadi)
@@ -504,12 +566,13 @@ export default function Board() {
       // karena student tidak buat kartu baru, kartu sudah ada di DB
       const answers: ConnectionPayloadItem[] = connections.map((c) => ({ fromId: c.fromId, toId: c.toId }));
       const res = await submitAnswers(token, { mapId, answers });
-      const { score, correctAnswers } = res.data;
+      const { score, correctAnswers, breakdown } = res.data;
       const total = connections.length;
       const correct = correctAnswers.length;
       // Simpan correctPairs dalam bentuk server ID (sudah benar dari backend)
       setCorrectPairs(correctAnswers);
-      setStudentResult({ score, correct, total });
+      setResultData({ score, correct, total, breakdown });
+      setShowResultModal(true);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Gagal submit jawaban.");
     } finally {
@@ -517,17 +580,21 @@ export default function Board() {
     }
   }, [token, mapId, connections, showToast]);
 
-  const handleStudentModalClose = useCallback(() => {
-    if (!studentResult) return;
-    const correctSet = new Set<string>();
-    for (const pair of correctPairs) {
-      const conn = connections.find((c) => c.fromId === pair.fromId && c.toId === pair.toId);
-      if (conn) correctSet.add(conn.id);
+  // Menutup modal hasil. Pertama kali ditutup setelah submit → masuk ke review mode
+  // (tampilkan warna hijau/merah di board). Kalau dibuka lagi lewat tombol "Lihat Nilai"
+  // saat sudah di review mode, cukup sembunyikan modal-nya saja.
+  const handleCloseResultModal = useCallback(() => {
+    if (!reviewMode) {
+      const correctSet = new Set<string>();
+      for (const pair of correctPairs) {
+        const conn = connections.find((c) => c.fromId === pair.fromId && c.toId === pair.toId);
+        if (conn) correctSet.add(conn.id);
+      }
+      setCorrectConnIds(correctSet);
+      setReviewMode(true);
     }
-    setCorrectConnIds(correctSet);
-    setStudentResult(null);
-    setReviewMode(true);
-  }, [studentResult, correctPairs, connections]);
+    setShowResultModal(false);
+  }, [reviewMode, correctPairs, connections]);
 
   const isTeacherPreview = role === "TEACHER" && mode === "preview";
   const isTeacherEdit = role === "TEACHER" && mode === "edit";
@@ -572,6 +639,18 @@ export default function Board() {
           <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-600 border border-amber-200">
             Mode Review — Hijau: Benar · Merah: Salah
           </span>
+        )}
+
+        {role === "STUDENT" && reviewMode && resultData && (
+          <button
+            onClick={() => setShowResultModal(true)}
+            className="flex items-center gap-1.5 h-[32px] px-4 rounded-lg border border-[#4A9E8E] text-[#4A9E8E] text-[12.5px] font-medium hover:bg-[#4A9E8E]/10 transition-colors"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
+            </svg>
+            Lihat Nilai
+          </button>
         )}
 
         {role === "TEACHER" && isTeacherPreview && (
@@ -695,12 +774,13 @@ export default function Board() {
         <TeacherSubmitModal onClose={() => setTeacherSubmitted(false)} />
       )}
 
-      {studentResult && (
+      {showResultModal && resultData && (
         <StudentResultModal
-          score={studentResult.score}
-          correct={studentResult.correct}
-          total={studentResult.total}
-          onClose={handleStudentModalClose}
+          score={resultData.score}
+          correct={resultData.correct}
+          total={resultData.total}
+          breakdown={resultData.breakdown}
+          onClose={handleCloseResultModal}
         />
       )}
     </>

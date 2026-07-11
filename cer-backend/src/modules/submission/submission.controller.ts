@@ -16,12 +16,12 @@ export const submit = async (req: AuthRequest, res: Response) => {
     value.answers
   );
 
-  const { score, correctAnswers } = await Service.calculateScore(
+  const { score, correctAnswers, breakdown } = await Service.calculateScore(
     submission.id,
     value.mapId
   );
 
-  return R.ok(res, "Submitted", { submissionId: submission.id, score, correctAnswers });
+  return R.ok(res, "Submitted", { submissionId: submission.id, score, correctAnswers, breakdown });
 };
 export const myResult = async (req: AuthRequest, res: Response) => {
   const uid = (req as any).user!.id;

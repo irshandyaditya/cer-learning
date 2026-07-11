@@ -105,6 +105,8 @@ export type UpdateMapPayload = {
 export type SubmissionEntry = {
   id: string;
   score: number | null;
+  ceScore: number | null;
+  erScore: number | null;
   submittedAt: string;
   user: {
     id: string;
@@ -388,10 +390,22 @@ export type SubmitPayload = {
   answers: ConnectionPayloadItem[];
 };
 
+export type ScoreBreakdownStage = {
+  correct: number;
+  total: number;
+  percentage: number;
+};
+
+export type ScoreBreakdown = {
+  claimEvidence: ScoreBreakdownStage;
+  evidenceReasoning: ScoreBreakdownStage;
+};
+
 export type SubmitResult = {
   submissionId: string;
   score: number;
   correctAnswers: { fromId: string; toId: string }[];
+  breakdown: ScoreBreakdown;
 };
 
 export async function submitAnswers(
@@ -451,7 +465,12 @@ export function decodeJwt(token: string): JwtPayload | null {
 export async function getMySubmissionResult(
   token: string,
   mapId: string
-): Promise<{ score: number; correctAnswers: { fromId: string; toId: string }[]; answers: { fromId: string; toId: string }[] }> {
+): Promise<{
+  score: number;
+  correctAnswers: { fromId: string; toId: string }[];
+  answers: { fromId: string; toId: string }[];
+  breakdown: ScoreBreakdown;
+}> {
   const res = await fetch(`${BASE_URL}/submissions/${mapId}/my-result`, {
     headers: { Authorization: `Bearer ${token}` },
   });

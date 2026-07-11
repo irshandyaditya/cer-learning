@@ -1,6 +1,7 @@
 import prisma from "../../config/prisma";
 import { uploadDocument, shuffleCardsPerColumn } from "./map.utils";
 import { httpError } from "../../utils/http-error";
+import { buildBreakdown } from "../submission/submission.service";
 
 const mapInclude = {
   mapGroups: {
@@ -105,22 +106,50 @@ export const getMapsByGroup = async (groupId: string, role?: string) => {
 };
 
 export const getSubmissionsByMap = async (mapId: string) => {
-  return prisma.submission.findMany({
-    where: { mapId },
-    select: {
-      id: true,
-      score: true,
-      submittedAt: true,
-      user: {
-        select: {
-          id: true,
-          fullName: true,
-          username: true,
-          group: { select: { id: true, name: true } },
+  const [submissions, teacherConnections] = await Promise.all([
+    prisma.submission.findMany({
+      where: { mapId },
+      select: {
+        id: true,
+        score: true,
+        submittedAt: true,
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            username: true,
+            group: { select: { id: true, name: true } },
+          },
         },
+        answers: { select: { fromId: true, toId: true } },
       },
-    },
-    orderBy: { submittedAt: "asc" },
+      orderBy: { submittedAt: "asc" },
+    }),
+    prisma.connection.findMany({
+      where: { mapId },
+      include: { from: true },
+    }),
+  ]);
+
+  // Untuk tiap submission, hitung breakdown nilai koneksi CE (Claim→Evidence)
+  // dan ER (Evidence→Reasoning) berdasarkan jawaban siswa vs kunci jawaban guru.
+  return submissions.map((sub) => {
+    const correctAnswers: { fromId: string; toId: string }[] = [];
+    for (const ans of sub.answers) {
+      const match = teacherConnections.find(
+        (tc) => tc.fromId === ans.fromId && tc.toId === ans.toId
+      );
+      if (match) correctAnswers.push({ fromId: ans.fromId, toId: ans.toId });
+    }
+
+    const breakdown = buildBreakdown(teacherConnections, correctAnswers);
+    const { answers, ...rest } = sub;
+
+    return {
+      ...rest,
+      ceScore: breakdown.claimEvidence.total > 0 ? breakdown.claimEvidence.percentage : null,
+      erScore: breakdown.evidenceReasoning.total > 0 ? breakdown.evidenceReasoning.percentage : null,
+    };
   });
 };
 

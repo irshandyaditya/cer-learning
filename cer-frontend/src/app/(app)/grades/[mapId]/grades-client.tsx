@@ -50,6 +50,24 @@ export default function GradesClient() {
   const avgScore = avg !== null ? parseFloat(avg) : null;
   const { color: avgColor, bg: avgBg } = scoreBg(avgScore);
 
+  // Rata-rata nilai koneksi Claim→Evidence (CE)
+  const ceScored = submissions.filter((s) => s.ceScore !== null);
+  const avgCe =
+    ceScored.length > 0
+      ? (ceScored.reduce((sum, s) => sum + (s.ceScore ?? 0), 0) / ceScored.length).toFixed(1)
+      : null;
+  const avgCeScore = avgCe !== null ? parseFloat(avgCe) : null;
+  const { color: avgCeColor, bg: avgCeBg } = scoreBg(avgCeScore);
+
+  // Rata-rata nilai koneksi Evidence→Reasoning (ER)
+  const erScored = submissions.filter((s) => s.erScore !== null);
+  const avgEr =
+    erScored.length > 0
+      ? (erScored.reduce((sum, s) => sum + (s.erScore ?? 0), 0) / erScored.length).toFixed(1)
+      : null;
+  const avgErScore = avgEr !== null ? parseFloat(avgEr) : null;
+  const { color: avgErColor, bg: avgErBg } = scoreBg(avgErScore);
+
   return (
     <div className="max-w-[860px] mx-auto px-6 py-9">
 
@@ -81,14 +99,38 @@ export default function GradesClient() {
 
           {/* Stat rata-rata */}
           {!loading && !error && avg !== null && (
-            <div className="flex-shrink-0 text-right">
-              <p className="text-[11px] text-gray-400 mb-1">Rata-rata Kelas</p>
-              <span
-                className="text-[22px] font-bold px-4 py-1 rounded-xl"
-                style={{ color: avgColor, background: avgBg }}
-              >
-                {avg}
-              </span>
+            <div className="flex-shrink-0 flex items-end gap-5">
+              {avgCe !== null && (
+                <div className="text-right">
+                  <p className="text-[11px] text-gray-400 mb-1">Rata-rata CE</p>
+                  <span
+                    className="text-[15px] font-bold px-2.5 py-1 rounded-lg"
+                    style={{ color: avgCeColor, background: avgCeBg }}
+                  >
+                    {avgCe}
+                  </span>
+                </div>
+              )}
+              {avgEr !== null && (
+                <div className="text-right">
+                  <p className="text-[11px] text-gray-400 mb-1">Rata-rata ER</p>
+                  <span
+                    className="text-[15px] font-bold px-2.5 py-1 rounded-lg"
+                    style={{ color: avgErColor, background: avgErBg }}
+                  >
+                    {avgEr}
+                  </span>
+                </div>
+              )}
+              <div className="text-right">
+                <p className="text-[11px] text-gray-400 mb-1">Rata-rata Kelas</p>
+                <span
+                  className="text-[22px] font-bold px-4 py-1 rounded-xl"
+                  style={{ color: avgColor, background: avgBg }}
+                >
+                  {avg}
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -159,6 +201,12 @@ export default function GradesClient() {
                   <th className="px-5 py-3.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
                     Kelas
                   </th>
+                  <th className="px-4 py-3.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400 text-center">
+                    Nilai CE
+                  </th>
+                  <th className="px-4 py-3.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400 text-center">
+                    Nilai ER
+                  </th>
                   <th className="px-6 py-3.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400 text-center">
                     Nilai
                   </th>
@@ -167,6 +215,8 @@ export default function GradesClient() {
               <tbody className="divide-y divide-gray-50">
                 {submissions.map((sub, i) => {
                   const { color, bg } = scoreBg(sub.score);
+                  const { color: ceColor, bg: ceBg } = scoreBg(sub.ceScore);
+                  const { color: erColor, bg: erBg } = scoreBg(sub.erScore);
                   return (
                     <tr key={sub.id} className="hover:bg-gray-50/60 transition-colors">
                       <td className="px-6 py-4 text-[12px] text-gray-300 font-medium text-center">
@@ -186,6 +236,30 @@ export default function GradesClient() {
                         <span className="inline-block text-[12px] font-medium px-2 py-0.5 rounded-md bg-gray-100 text-gray-600">
                           {sub.user.group?.name ?? "—"}
                         </span>
+                      </td>
+                      <td className="px-4 py-4 text-center">
+                        {sub.ceScore !== null ? (
+                          <span
+                            className="inline-block text-[12.5px] font-bold px-3 py-0.5 rounded-full"
+                            style={{ color: ceColor, background: ceBg }}
+                          >
+                            {Math.round(sub.ceScore)}
+                          </span>
+                        ) : (
+                          <span className="text-[12px] text-gray-300">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-4 text-center">
+                        {sub.erScore !== null ? (
+                          <span
+                            className="inline-block text-[12.5px] font-bold px-3 py-0.5 rounded-full"
+                            style={{ color: erColor, background: erBg }}
+                          >
+                            {Math.round(sub.erScore)}
+                          </span>
+                        ) : (
+                          <span className="text-[12px] text-gray-300">—</span>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-center">
                         {sub.score !== null ? (
@@ -209,6 +283,30 @@ export default function GradesClient() {
                 <tr className="bg-gray-50 border-t border-gray-200">
                   <td colSpan={4} className="px-5 py-4 text-[12.5px] font-semibold text-gray-600 text-right">
                     Rata-rata Nilai
+                  </td>
+                  <td className="px-4 py-4 text-center">
+                    {avgCe !== null ? (
+                      <span
+                        className="inline-block text-[13px] font-bold px-3 py-0.5 rounded-full"
+                        style={{ color: avgCeColor, background: avgCeBg }}
+                      >
+                        {avgCe}
+                      </span>
+                    ) : (
+                      <span className="text-[12px] text-gray-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-4 text-center">
+                    {avgEr !== null ? (
+                      <span
+                        className="inline-block text-[13px] font-bold px-3 py-0.5 rounded-full"
+                        style={{ color: avgErColor, background: avgErBg }}
+                      >
+                        {avgEr}
+                      </span>
+                    ) : (
+                      <span className="text-[12px] text-gray-300">—</span>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-center">
                     {avg !== null ? (
